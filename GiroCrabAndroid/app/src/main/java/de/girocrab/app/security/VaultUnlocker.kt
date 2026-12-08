@@ -220,6 +220,17 @@ class VaultUnlocker(
         val cipher = try {
             keyStore.setupCipher()
         } catch (e: Exception) {
+            // Nothing is set up yet, so the failure is almost certainly "no enrolled screen
+            // lock": the Keystore refuses a user-auth key without one. Calling that
+            // `KeyInvalidated` would tell the user to restore a backup — on a device that
+            // has no data to restore. Say what to do instead.
+            if (runCatching { keyStore.state() }.getOrNull() == VaultKeyStore.State.NotSetUp) {
+                return deliver(
+                    UnlockResult.Refused(
+                        "Es ist keine sichere Sperre eingerichtet — richte Fingerabdruck, Gesicht oder PIN als Gerätesperre ein und versuch es erneut.",
+                    ),
+                )
+            }
             return deliver(unreadableKey(e))
         }
         prompting = true
