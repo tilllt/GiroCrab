@@ -859,16 +859,31 @@ fn connector_for_inner(bankcode: &str, name: &str) -> Option<ConnectorKind> {
         // allein reicht nicht, deshalb zählen nur Mehrwort-Namen. Ein-Wort-
         // Zeilen (PayPal, bunq) sind oben schon per Namenskette abgedeckt.
         let rows = crate::connectors::bank_directory::own_api();
-        // Klammern im Anzeigenamen werden entfernt, ihre Wörter aber weiter
-        // verlangt („FFB (FIL Fondsbank)" verlangt alle drei Wörter); alle
-        // Wörter müssen als eigene Wörter im Login-Namen stehen — ein
-        // Teilstring wie „alt" in „Meilen alt" zählt nicht.
+        // Klammern im Anzeigenamen tragen Zusätze („(IBKR)", „(FIL
+        // Fondsbank)"), die im Login-Namen fehlen — sie werden vor dem
+        // Wortvergleich herausgerechnet, der Rest in Wörter gesplittet. Alle
+        // verbleibenden Wörter müssen als eigene Wörter im Login-Namen stehen —
+        // ein Teilstring wie „alt" in „Meilen alt" zählt nicht. Namen, die auf
+        // ein Wort reduzieren („BHW (Bausparen)"), fallen unter den
+        // Mehrwort-Schutz unten und bleiben bewusst ohne Konnektor.
         let tokens: std::collections::HashSet<&str> = n.split_whitespace().collect();
         let words_of = |name: &str| {
-            let clean: String = name.chars().filter(|c| !c.is_ascii_punctuation()).collect();
-            clean
+            let mut without_parens = String::new();
+            let mut depth = 0usize;
+            for c in name.chars() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth = depth.saturating_sub(1),
+                    _ if depth == 0 => without_parens.push(c),
+                    _ => {}
+                }
+            }
+            without_parens
+                .chars()
+                .filter(|c| !c.is_ascii_punctuation())
+                .collect::<String>()
                 .to_lowercase()
-                .split(' ')
+                .split_whitespace()
                 .map(|w| w.to_string())
                 .collect::<Vec<String>>()
         };
