@@ -52,6 +52,13 @@ class AppViewModelHandleTest {
             throw UnsupportedOperationException("Splits laufen hier nicht über den Kern")
         // Bankzugänge führt der Kern; hier ist die Liste leer, damit das Öffnen keinen Fehler setzt.
         override fun listBankConnections(): List<uniffi.girocrab_core.BankConnection> = emptyList()
+        override fun updateBankConnection(connectionId: Long, displayName: String, loginName: String) =
+            throw UnsupportedOperationException("Bankzugang bearbeiten läuft in diesem Test nicht")
+        override fun setConnectionPin(connectionId: Long, pin: String?) =
+            throw UnsupportedOperationException("PIN-Verwahrung läuft in diesem Test nicht")
+        override fun connectionStatus(connectionId: Long) =
+            throw UnsupportedOperationException("connectionStatus läuft in diesem Test nicht")
+
         // Einstellungen haben ihren eigenen Test (`AppViewModelWriteTest`); hier ist der Katalog
         // leer, damit das Lesen beim Öffnen des Tresors keinen Fehler setzt.
         override fun listSettings(): List<uniffi.girocrab_core.SettingEntry> = emptyList()

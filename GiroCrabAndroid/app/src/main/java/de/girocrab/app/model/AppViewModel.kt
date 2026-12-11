@@ -1575,6 +1575,53 @@ class AppViewModel(
         }
     }
 
+    /**
+     * Bearbeitet einen Bankzugang (`update_bank_connection`): Anzeigename und
+     * Benutzerkennung, wie iOS es im Connection-Edit-Sheet macht. [storePin] = `false`
+     * entfernt eine gespeicherte PIN (`set_connection_pin` mit `null`); `true` speichert
+     * [pin], wenn sie nicht leer ist — eine leere Eingabe lässt die gespeicherte PIN
+     * unverändert, damit ein Nutzer, der nur den Namen ändert, die PIN nicht verliert.
+     */
+    fun updateBankConnection(
+        connectionId: Long,
+        displayName: String,
+        loginName: String,
+        pin: String?,
+        storePin: Boolean,
+    ) {
+        val vault = bankVault()
+        if (vault == null) {
+            _state.update { it.copy(error = "Ein Bankzugang braucht einen geöffneten Tresor.") }
+            return
+        }
+        lastWrite = viewModelScope.launch {
+            runBankWrite("Bankzugang bearbeiten", vault) { v ->
+                v.updateBankConnection(connectionId, displayName, loginName)
+                if (!storePin) {
+                    v.setConnectionPin(connectionId, null)
+                } else if (!pin.isNullOrBlank()) {
+                    v.setConnectionPin(connectionId, pin)
+                }
+            }
+        }
+    }
+
+    /**
+     * Liegt für diesen Zugang eine PIN im Tresor (`connection_status.has_pin`)? Der
+     * Bearbeiten-Dialog initialisiert die Verwahrungs-Checkbox damit; ein Fehler (z. B.
+     * unbekannte Id) meldet „nicht gespeichert", nicht einen Dialog-Abbruch.
+     */
+    suspend fun connectionHasPin(connectionId: Long): Boolean = withContext(Dispatchers.IO) {
+        val vault = bankVault() ?: return@withContext false
+        try {
+            vault.connectionStatus(connectionId).hasPin
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     /** Der Tresor, in dem Bankzugänge liegen können; `null` im Demo und auf dem Sperrbildschirm. */
     private fun bankVault(): OwnVault? =
         ownVault?.takeIf { _state.value.vaultState == VaultState.Own }

@@ -16,6 +16,7 @@ import uniffi.girocrab_core.ManualLoan as CoreManualLoan
 import uniffi.girocrab_core.StandingOrderInfo as CoreStandingOrder
 import uniffi.girocrab_core.PlannedPayment as CorePlannedPayment
 import uniffi.girocrab_core.BankConnection as CoreBankConnection
+import uniffi.girocrab_core.ConnectionStatus
 import uniffi.girocrab_core.Booking as CoreBooking
 import uniffi.girocrab_core.KnownRecipient as CoreKnownRecipient
 import uniffi.girocrab_core.ConnectorKind as CoreConnector
@@ -106,6 +107,30 @@ interface OwnVault : AutoCloseable {
     /** Entfernt einen Bankzugang samt seiner Konten (`delete_bank_connection`). */
     fun deleteBankConnection(connectionId: Long): Unit =
         throw UnsupportedOperationException("deleteBankConnection läuft hier nicht über den Kern")
+
+    /**
+     * Bearbeitet einen Bankzugang (`update_bank_connection`): Anzeigename und
+     * Benutzerkennung. Eine leere Kennung normalisiert der Kern modusabhängig
+     * (Trade Republic → Telefonnummer in E.164). Der Anzeigename folgt auch auf
+     * bestehende Konten-Einträge, die noch den alten bzw. den Generiknamen tragen.
+     */
+    fun updateBankConnection(connectionId: Long, displayName: String, loginName: String): Unit =
+        throw UnsupportedOperationException("updateBankConnection läuft hier nicht über den Kern")
+
+    /**
+     * Speichert (Wert) oder entfernt (`null`) die PIN eines Zugangs im Tresor
+     * (`set_connection_pin`). Genutzt vom Bearbeiten-Dialog wie von `begin_sync`,
+     * wenn kein PIN-Feld offen ist.
+     */
+    fun setConnectionPin(connectionId: Long, pin: String?): Unit =
+        throw UnsupportedOperationException("setConnectionPin läuft hier nicht über den Kern")
+
+    /**
+     * Der Zustand eines Zugangs (`connection_status`): vor allem, ob eine PIN im Tresor
+     * liegt — der Bearbeiten-Dialog initialisiert die Verwahrungs-Checkbox damit.
+     */
+    fun connectionStatus(connectionId: Long): ConnectionStatus =
+        throw UnsupportedOperationException("connectionStatus läuft hier nicht über den Kern")
 
     /**
      * Creates a local account — needed to prove an import really brought data along (#1428, 2.6)
@@ -606,6 +631,18 @@ class NativeVaultOpener {
         override fun deleteBankConnection(connectionId: Long) {
             callWith("deleteBankConnection", connectionId)
         }
+
+        override fun updateBankConnection(connectionId: Long, displayName: String, loginName: String) {
+            callWith("updateBankConnection", connectionId, displayName, loginName)
+        }
+
+        override fun setConnectionPin(connectionId: Long, pin: String?) {
+            callWith("setConnectionPin", connectionId, pin)
+        }
+
+        override fun connectionStatus(connectionId: Long): ConnectionStatus =
+            callWith("connectionStatus", connectionId) as? ConnectionStatus
+                ?: throw IllegalStateException("connectionStatus did not return a status")
 
         /**
          * Der App-Name des Connectors als Kern-Enum. `Import` und `Manual` sind keine Bankzugaenge —

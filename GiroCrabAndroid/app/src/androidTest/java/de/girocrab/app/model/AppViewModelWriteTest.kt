@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import uniffi.girocrab_core.ConnectionStatus
 import uniffi.girocrab_core.TransactionSplit as CoreSplit
 import uniffi.girocrab_core.TransactionSplitInput as CoreSplitInput
 import org.junit.Assert.assertEquals
@@ -177,6 +178,32 @@ class AppViewModelWriteTest {
             write("deleteBankConnection($connectionId)")
             banks.removeAll { it.id == connectionId }
         }
+
+        /** PIN-Verwahrung, wie der Fake sie zuletzt per `setConnectionPin` gesetzt hat. */
+        var storedPin: String? = null
+
+        override fun updateBankConnection(connectionId: Long, displayName: String, loginName: String) {
+            write("updateBankConnection($connectionId, $displayName, $loginName)")
+            val index = banks.indexOfFirst { it.id == connectionId }
+            if (index >= 0) banks[index] = banks[index].copy(displayName = displayName, loginName = loginName)
+        }
+
+        override fun setConnectionPin(connectionId: Long, pin: String?) {
+            write("setConnectionPin($connectionId, ${pin != null})")
+            storedPin = pin
+        }
+
+        override fun connectionStatus(connectionId: Long): ConnectionStatus =
+            ConnectionStatus(
+                connectionId = connectionId,
+                hasPin = storedPin != null,
+                hasSession = false,
+                sessionSavedUnix = null,
+                accountCount = 0u,
+                bookingCount = 0u,
+                consentValidUntil = null,
+                revokedAccountCount = 0u,
+            )
         /** Was der Kern zu einer Rollenauswahl gefragt wurde, in Reihenfolge. */
         val roleQuestions = mutableListOf<String>()
 
@@ -708,6 +735,83 @@ class AppViewModelWriteTest {
             vault.calls,
         )
         assertEquals("12030000", vault.lastBankCode)
+    }
+
+    /** Bearbeiten (iOS `ConnectionEditSheet`): Anzeigename und Kennung erreichen den Kern. */
+    @Test
+    fun editingABankConnectionReachesTheCore() {
+        val vm = AppViewModel()
+        val vault = RecordingVault()
+        vm.adoptOwnVault(VaultSnapshot(bookings = listOf(booking())), vault)
+
+        vm.addBankConnection(ConnectorKind.FinTS, "DKB", "demo", bankCode = "12030000")
+        await(vm)
+        vault.calls.clear()
+        vm.updateBankConnection(1, "Meine Bank", "kennung2", null, false)
+        await(vm)
+
+        assertEquals(
+            listOf("updateBankConnection(1, Meine Bank, kennung2)", "setConnectionPin(1, false)"),
+            vault.calls,
+        )
+        // Der Fake spiegelt den umbenannten Stand — der frische Reload zeigt ihn in der Liste.
+        assertEquals("Meine Bank", vault.banks.single().displayName)
+        assertEquals("Meine Bank", vm.state.value.bankConnections.single().displayName)
+    }
+
+    /** Geticktes Kästchen + PIN speichert die Verwahrung im Tresor (Kern `set_connection_pin`). */
+    @Test
+    fun aCheckedEditStoresThePin() {
+        val vm = AppViewModel()
+        val vault = RecordingVault()
+        vm.adoptOwnVault(VaultSnapshot(bookings = listOf(booking())), vault)
+
+        vm.addBankConnection(ConnectorKind.FinTS, "DKB", "demo")
+        await(vm)
+        vm.updateBankConnection(1, "DKB", "demo", "geheim", true)
+        await(vm)
+
+        assertEquals("geheim", vault.storedPin)
+        assertTrue(runBlocking { vm.connectionHasPin(1) })
+    }
+
+    /** Leer getippte PIN bei Häkchen lässt eine gespeicherte PIN unverändert (kein versehentliches Löschen). */
+    @Test
+    fun aBlankPinKeepsTheStoredOne() {
+        val vm = AppViewModel()
+        val vault = RecordingVault()
+        vm.adoptOwnVault(VaultSnapshot(bookings = listOf(booking())), vault)
+
+        vm.addBankConnection(ConnectorKind.FinTS, "DKB", "demo")
+        await(vm)
+        vm.updateBankConnection(1, "DKB", "demo", "geheim", true)
+        await(vm)
+        vm.updateBankConnection(1, "DKB", "demo", "  ", true)
+        await(vm)
+
+        assertEquals("geheim", vault.storedPin)
+        assertEquals(
+            listOf("setConnectionPin(1, true)"),
+            vault.calls.filter { it.startsWith("setConnectionPin") },
+        )
+    }
+
+    /** Abgewähltes Kästchen entfernt eine gespeicherte PIN — bewusst, wie iOS. */
+    @Test
+    fun anUncheckedEditRemovesTheStoredPin() {
+        val vm = AppViewModel()
+        val vault = RecordingVault()
+        vm.adoptOwnVault(VaultSnapshot(bookings = listOf(booking())), vault)
+
+        vm.addBankConnection(ConnectorKind.FinTS, "DKB", "demo")
+        await(vm)
+        vm.updateBankConnection(1, "DKB", "demo", "geheim", true)
+        await(vm)
+        vm.updateBankConnection(1, "DKB", "demo", null, false)
+        await(vm)
+
+        assertEquals(null, vault.storedPin)
+        assertFalse(runBlocking { vm.connectionHasPin(1) })
     }
 
     /** Ein leerer Anmeldename ist ein Eingabefehler und erreicht den Kern nicht. */

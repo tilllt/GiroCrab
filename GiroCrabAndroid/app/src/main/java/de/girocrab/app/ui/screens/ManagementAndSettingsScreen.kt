@@ -32,12 +32,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -397,6 +399,85 @@ fun AddBankDialog(
 // ---------------------------------------------------------------------------------------------
 // Rule editor (#759)
 // ---------------------------------------------------------------------------------------------
+
+/**
+ * Bearbeiten eines Bankzugangs, wie iOS `ConnectionEditSheet`: Anzeigename, Benutzerkennung
+ * und die PIN-Verwahrung. Die Checkbox spiegelt beim Öffnen den Kern-Stand
+ * (`connection_status.has_pin`): eine gespeicherte PIN bleibt mit abgewähltem Kästchen
+ * **entfernt**, mit leerem PIN-Feld und Häkchen dagegen unverändert — so ändert ein Nutzer,
+ * der nur den Namen anpasst, die Verwahrung nicht versehentlich.
+ */
+@Composable
+fun ConnectionEditDialog(
+    connection: BankConnection,
+    onDismiss: () -> Unit,
+    onSave: (name: String, login: String, pin: String?, storePin: Boolean) -> Unit,
+    onHasPin: suspend (connectionId: Long) -> Boolean,
+) {
+    var name by remember { mutableStateOf(connection.displayName) }
+    var login by remember { mutableStateOf(connection.loginName) }
+    var pin by remember { mutableStateOf("") }
+    var storedPin by remember { mutableStateOf(false) }
+    LaunchedEffect(connection.id) {
+        storedPin = onHasPin(connection.id)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Bankzugang bearbeiten") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "${connection.connectorLabel}${if (connection.bankCode.isBlank()) "" else " · BLZ ${connection.bankCode}"}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    name,
+                    { name = it },
+                    label = { Text("Anzeigename") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    login,
+                    { login = it },
+                    label = { Text("Benutzerkennung") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    pin,
+                    { pin = it },
+                    label = { Text(if (storedPin) "PIN (gespeichert — leer lassen zum Beibehalten)" else "PIN") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = storedPin, onCheckedChange = { storedPin = it })
+                    Text(
+                        "PIN verschlüsselt im Tresor speichern",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val effectivePin = when {
+                        !storedPin -> null // Kästchen abgewählt: gespeicherte PIN entfernen
+                        pin.isBlank() -> null // leer + Häkchen: gespeicherte PIN unverändert
+                        else -> pin
+                    }
+                    onSave(name.trim(), login.trim(), effectivePin, storedPin)
+                },
+            ) { Text("Speichern") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Abbrechen") }
+        },
+    )
+}
 
 private fun parseRuleCents(s: String): Long? =
     s.trim().replace(',', '.').toDoubleOrNull()?.let { Math.round(it * 100) }
@@ -789,6 +870,10 @@ fun SettingsScreen(
     onAddBank: () -> Unit,
     onDeleteBank: (Long) -> Unit = {},
     onSyncBank: (BankConnection) -> Unit = {},
+    /** Bearbeiten eines Zugangs: Name, Benutzerkennung, PIN-Verwahrung (iOS ConnectionEditSheet). */
+    onUpdateBank: (connectionId: Long, name: String, login: String, pin: String?, storePin: Boolean) -> Unit = { _, _, _, _, _ -> },
+    /** Liest aus dem Kern, ob eine PIN im Tresor liegt (`connection_status.has_pin`). */
+    onBankHasPin: suspend (connectionId: Long) -> Boolean = { false },
     onStartSync: (Long, String) -> Unit = { _, _ -> },
     onSyncCode: (String) -> Unit = {},
     onSkipSyncOrder: () -> Unit = {},
@@ -820,6 +905,7 @@ fun SettingsScreen(
         }
 
         var bankToDelete by remember { mutableStateOf<BankConnection?>(null) }
+        var bankToEdit by remember { mutableStateOf<BankConnection?>(null) }
 
         SettingsSection("Bankzugänge") {
             Text(
@@ -847,6 +933,15 @@ fun SettingsScreen(
                     },
                     trailingContent = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { bankToEdit = conn },
+                                enabled = !state.demoActive,
+                            ) {
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = "Bankzugang ${conn.displayName} bearbeiten",
+                                )
+                            }
                             IconButton(
                                 onClick = { onSyncBank(conn) },
                                 enabled = !state.syncBusy && !state.demoActive,
@@ -909,6 +1004,19 @@ fun SettingsScreen(
                 dismissButton = {
                     TextButton(onClick = { bankToDelete = null }) { Text("Abbrechen") }
                 },
+            )
+        }
+
+        val editing = bankToEdit
+        if (editing != null) {
+            ConnectionEditDialog(
+                connection = editing,
+                onDismiss = { bankToEdit = null },
+                onSave = { name, login, pin, storePin ->
+                    onUpdateBank(editing.id, name, login, pin, storePin)
+                    bankToEdit = null
+                },
+                onHasPin = onBankHasPin,
             )
         }
 

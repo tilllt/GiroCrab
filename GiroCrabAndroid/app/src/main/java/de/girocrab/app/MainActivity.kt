@@ -445,6 +445,10 @@ fun GiroCrabRoot(
                             onOpenCategories = { dialog = ManagementDialog.Categories },
                             onAddBank = { dialog = ManagementDialog.AddBank },
                             onDeleteBank = vm::deleteBankConnection,
+                            onUpdateBank = { id, name, login, pin, storePin ->
+                                vm.updateBankConnection(id, name, login, pin, storePin)
+                            },
+                            onBankHasPin = { id -> vm.connectionHasPin(id) },
                             onSyncBank = vm::requestSync,
                             onStartSync = vm::startSync,
                             onSyncCode = vm::submitSyncCode,
