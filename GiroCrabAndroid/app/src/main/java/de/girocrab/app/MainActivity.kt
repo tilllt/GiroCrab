@@ -367,7 +367,10 @@ fun GiroCrabRoot(
             if (state.demoActive) {
                 DemoBanner(
                     vaultMayHoldRealData = state.vaultMayHoldRealData,
-                    onCreateOwnAccount = { vm.showOwnVault(); tab = MainTab.Accounts },
+                    // Neuer Tresor, keine Konten: nach der Anlage landet der Nutzer auf der
+                    // Einrichtungs-Karte (Umsätze-Tab, iOS EmptyVaultCard), nicht auf einer leeren
+                    // Kontenliste. Der Tab-Wechsel passiert nach erfolgreicher Anlage.
+                    onCreateOwnAccount = { vm.showOwnVault() },
                     onBackToOwnVault = vm::showOwnVault,
                     onTestLockScreen = { lockPreview = true },
                 )
@@ -376,7 +379,9 @@ fun GiroCrabRoot(
                 val ownEmpty = state.vaultState == VaultState.Own && state.data.accounts.isEmpty()
                 when {
                     ownEmpty && tab == MainTab.Bookings -> EmptyVaultCard(
-                        onAddBank = { tab = MainTab.Accounts },
+                        // iOS EmptyVaultCard: „Bank suchen und hinzufügen" öffnet den
+                        // Anlege-Dialog direkt (AddBankSheet), nicht erst die Kontoübersicht.
+                        onAddBank = { dialog = ManagementDialog.AddBank },
                         onImport = { tab = MainTab.More },
                         onRestore = { tab = MainTab.More },
                         modifier = Modifier.align(Alignment.TopCenter),
@@ -559,6 +564,10 @@ fun GiroCrabRoot(
                     request.setup { result ->
                         unlockMessage = if (result is UnlockResult.Opened) {
                             offerSetup = false
+                            // Neuer Tresor, keine Konten: hin, wo die Einrichtung wartet —
+                            // die Willkommens-Karte mit „Bank suchen und hinzufügen"
+                            // (iOS EmptyVaultCard), nicht die leere Kontoübersicht.
+                            tab = MainTab.Bookings
                             adoptOwnSnapshot(vm, result.vault, "Tresor angelegt, Inhalt aber nicht lesbar")
                         } else {
                             describe(result)
