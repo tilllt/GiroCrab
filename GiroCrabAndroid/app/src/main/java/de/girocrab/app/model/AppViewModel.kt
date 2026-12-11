@@ -250,6 +250,26 @@ class AppViewModel(
         }
     }
 
+    /**
+     * Cold start with a real vault on the device: the biometric gate wins against the demo.
+     * A file exists, so the demo banner with its "Konto anlegen" offer would only mislead —
+     * the way to the own vault is the unlock screen, exactly like after locking. The flag also
+     * holds the demo load back (`onlyWhileNoRealData`): it can finish later without pushing the
+     * demo over the gate. A device without a vault never calls this and keeps the old start.
+     */
+    fun arriveAtUnlockScreen() {
+        _state.update {
+            if (it.vaultState == VaultState.Own) {
+                it // already unlocked — nothing to gate
+            } else {
+                it.copy(
+                    vaultState = VaultState.Locked, loading = false, error = null,
+                    vaultMayHoldRealData = true,
+                )
+            }
+        }
+    }
+
     private fun adoptOwn(snapshot: VaultSnapshot, vault: OwnVault?) {
         if (cleared) {
             // The import finished after the activity was gone (review on #2213): the result belongs

@@ -6,6 +6,7 @@ import de.girocrab.app.ui.screens.wealthBreakdown
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -318,6 +319,39 @@ class WealthBreakdownTest {
         // second, contradicting figure for the same money (#1985 review).
         assertEquals(loan.remainingCents, loan.anchorBalanceCents - loan.principalCents)
         assertEquals(loan.paidCents, loan.principalCents + loan.interestCents)
+    }
+
+    /**
+     * Cold start with a real vault on the device: the unlock screen wins against the demo.
+     * The late demo load keeps its guard (`vaultMayHoldRealData`) — it may finish, but it does
+     * not push the demo data over the biometric gate.
+     */
+    @Test
+    fun coldStartWithOwnVaultShowsTheUnlockScreenNotTheDemo() {
+        val vm = AppViewModel(FixtureBridge(VaultSnapshot()))
+        vm.arriveAtUnlockScreen()
+        assertEquals(VaultState.Locked, vm.state.value.vaultState)
+        assertTrue("a real vault is expected", vm.state.value.vaultMayHoldRealData)
+        assertFalse(vm.state.value.loading)
+
+        // The bootstrap demo load started before the gate was set: finishing late is a no-op.
+        vm.bootstrap()
+        runBlocking { vm.demoLoad?.join() }
+        assertEquals("the unlock screen stays", VaultState.Locked, vm.state.value.vaultState)
+        assertFalse(vm.state.value.loading)
+    }
+
+    /**
+     * A device without a vault keeps the old cold start: the demo loads and shows the demo data.
+     * (`arriveAtUnlockScreen` is only called when the vault file exists.)
+     */
+    @Test
+    fun coldStartWithoutVaultKeepsTheDemo() {
+        val vm = AppViewModel(FixtureBridge(VaultSnapshot()))
+        vm.bootstrap()
+        runBlocking { vm.demoLoad?.join() }
+        assertEquals(VaultState.Demo, vm.state.value.vaultState)
+        assertFalse(vm.state.value.vaultMayHoldRealData)
     }
 
     /**

@@ -131,6 +131,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Cold start with a real vault: the biometric gate wins against the demo. Same rule as
+        // VaultUnlocker (a zero-byte file is not a vault). A fresh install keeps the demo start.
+        val vaultFile = File(NativeVaultOpener().defaultVaultPath(filesDir))
+        if (vaultFile.isFile && vaultFile.length() > 0L) vm.arriveAtUnlockScreen()
         setContent {
             GiroCrabTheme {
               val backup by vm.backup.collectAsStateWithLifecycle()
