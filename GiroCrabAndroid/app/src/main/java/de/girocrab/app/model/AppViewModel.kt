@@ -366,8 +366,13 @@ class AppViewModel(
             // Ein anderer Tresor heißt: der alte Abruf gehört niemandem mehr (#2660 review). Ohne
             // das blieben `activeSync` und sein Treiber am Leben und schrieben in den neuen Zustand,
             // obwohl ihre Banksitzung zu einem anderen Tresor gehört.
-            if (!sameHandle) retireSync()
-            if (!sameHandle) closeOwnVault()
+            if (!sameHandle) {
+                // Nur ein echter Tresorwechsel beginnt eine neue Tresor-Sitzung; ein erneutes
+                // Vorzeigen desselben Handles (z. B. nach showDemo) behält die gemerkten Zugänge.
+                autoSyncAttemptedThisSession.clear()
+                retireSync()
+                closeOwnVault()
+            }
             ownVault = vault
             ownSnapshot = snapshot
             // Bankzugänge führt der Kern in einer eigenen Tabelle; sie kommen nicht mit dem Snapshot.
@@ -398,7 +403,6 @@ class AppViewModel(
                 )
             }
         }
-        autoSyncAttemptedThisSession.clear()
         autoSyncStart()
         reloadFlowTotals()
         loadKnownRecipients(vault)
@@ -2576,10 +2580,19 @@ class AppViewModel(
      */
     fun autoSyncTick(nowUnix: Long = System.currentTimeMillis() / 1000) {
         if (autoSyncTickJob?.isActive == true) return
+        // Ein laufender Abruf besitzt `lastSync`; der Tick darf ihn nicht überschreiben, sonst
+        // träfe ein späteres `cancelSync`/`retireSync` den falschen Job.
+        if (activeSync != null || syncStarting) return
         val job = viewModelScope.launch {
             try {
-                val due = withContext(Dispatchers.IO) { findDueAutoSyncConnection(nowUnix) }
-                    ?: return@launch
+                val lookup = withContext(Dispatchers.IO) { findDueAutoSyncConnection(nowUnix) }
+                lookup.attemptError?.let { message ->
+                    _state.update { it.copy(error = message) }
+                }
+                val due = lookup.connection ?: return@launch
+                // Zwischen IO-Lookup und Start konnte ein Transfer, Dialog, Abruf oder eine
+                // Sperre dazukommen: Blocker vor dem Start erneut prüfen (Review-Befund).
+                if (!autoSyncCanRun(_state.value)) return@launch
                 startQuietSync(listOf(due), nowUnix, markScaBlock = true)
                 // Der äußere Tick-Job endet erst mit dem gestarteten Abruf, damit Tests auf
                 // `lastSync` warten können, egal welchen der beiden Jobs sie erwischen.
@@ -2594,24 +2607,31 @@ class AppViewModel(
             }
         }
         autoSyncTickJob = job
-        lastSync = job
     }
 
+    /** Ergebnis des IO-Lookups; der Zustandsfehler wird bewusst auf Main veröffentlicht. */
+    private data class AutoSyncLookup(
+        val connection: BankConnection?,
+        val attemptError: String? = null,
+    )
+
+    /** Prüft alle Blocker des Zeitplans gegen den aktuellen Zustand; auch nach der IO-Suspension. */
+    private fun autoSyncCanRun(state: AppUiState): Boolean = AutoSync.canRunTick(
+        vaultUnlocked = state.vaultState == VaultState.Own && !state.demoActive,
+        backgroundLocked = state.backgroundLocked,
+        syncActive = activeSync != null || syncStarting || state.syncBusy,
+        transferActive = state.transferBusy || activeTransfer != null ||
+            state.transferChallenge != null || state.transferPayee != null ||
+            state.transferUnknown != null,
+        dialogOpen = state.tanChoice != null || state.syncPinFor != null ||
+            state.syncSchedule != null,
+    )
+
     /** Läuft auf IO; alle Tresoraufrufe hier sind synchron und teilen sich den DB-Mutex. */
-    private fun findDueAutoSyncConnection(nowUnix: Long): BankConnection? {
-        val vault = ownVault ?: return null
+    private fun findDueAutoSyncConnection(nowUnix: Long): AutoSyncLookup {
+        val vault = ownVault ?: return AutoSyncLookup(null)
         val state = _state.value
-        if (!AutoSync.canRunTick(
-                vaultUnlocked = state.vaultState == VaultState.Own && !state.demoActive,
-                backgroundLocked = state.backgroundLocked,
-                syncActive = activeSync != null || syncStarting || state.syncBusy,
-                transferActive = state.transferBusy || activeTransfer != null ||
-                    state.transferChallenge != null || state.transferPayee != null ||
-                    state.transferUnknown != null,
-                dialogOpen = state.tanChoice != null || state.syncPinFor != null ||
-                    state.syncSchedule != null,
-            )
-        ) return null
+        if (!autoSyncCanRun(state)) return AutoSyncLookup(null)
         val due = state.bankConnections.firstOrNull { conn ->
             if (conn.id in autoSyncAttemptedThisSession) return@firstOrNull false
             val hours = AutoSync.hours(vault.getSetting(AutoSync.scheduleKey(conn.id)))
@@ -2634,7 +2654,7 @@ class AppViewModel(
                     hours, true, conn.lastSyncUnix,
                     vault.getSetting(AutoSync.attemptKey(conn.id))?.toLongOrNull(), nowUnix,
                 ) == AutoSync.Decision.Run
-        } ?: return null
+        } ?: return AutoSyncLookup(null)
         // attempt vor dem Start, sonst wiederholt jeder Tick eine TAN-fordernde Bank. Scheitert der
         // Schreibvorgang, darf der Abruf nicht starten; die Id bleibt für diese Tresor-Sitzung
         // gemerkt, damit andere fällige Zugänge trotzdem drankommen.
@@ -2648,21 +2668,22 @@ class AppViewModel(
         }
         if (!written) {
             autoSyncAttemptedThisSession += due.id
-            _state.update {
-                it.copy(
-                    error = "Automatischer Abruf: Zeitstempel für ${due.displayName} " +
-                        "konnte nicht geschrieben werden.",
-                )
-            }
-            return null
+            return AutoSyncLookup(
+                null,
+                "Automatischer Abruf: Zeitstempel für ${due.displayName} " +
+                    "konnte nicht geschrieben werden.",
+            )
         }
-        return due
+        return AutoSyncLookup(due)
     }
 
     /** Test-Hooks für den Zeitplan; nur für instrumentierte Tests sichtbar. */
     internal fun setScheduleForTest(id: Long, hours: Int) {
         ownVault?.setSetting(AutoSync.scheduleKey(id), hours.toString())
     }
+
+    /** Der Tick-Job gehört dem Zeitplan, nicht [lastSync]; Tests warten auf diesen. */
+    internal val autoSyncTickJobForTest get() = autoSyncTickJob
 
     internal fun markBackgroundForTest() {
         lockForBackground()
@@ -2750,13 +2771,17 @@ class AppViewModel(
                         withContext(Dispatchers.IO) {
                             val key = AutoSync.scaBlockKey(connection.id)
                             if (summary.approvalSkipped) {
-                                try {
-                                    vault.setSetting(key, nowUnix.toString())
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    // Die Sperre ist eine Schutzmaßnahme; der Fehler steht bereits
-                                    // als Warnzeile in `problems`.
+                                // Eine 24-h-Sperre setzt nur der geplante Pfad; ein manueller
+                                // Stillabgleich (requestSyncAll/startQuietSyncAll) schreibt keine.
+                                if (markScaBlock) {
+                                    try {
+                                        vault.setSetting(key, nowUnix.toString())
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        // Die Sperre ist eine Schutzmaßnahme; der Fehler steht bereits
+                                        // als Warnzeile in `problems`.
+                                    }
                                 }
                             } else {
                                 val blockedAt = vault.getSetting(key)?.toLongOrNull()
@@ -3008,6 +3033,8 @@ class AppViewModel(
         // in seinem CancellationException-Pfad schließen, sonst ist sie zu, bevor `run.cancel()`
         // sie erreicht („SyncSession object has already been destroyed").
         activeSync = null
+        autoSyncTickJob?.cancel()
+        autoSyncTickJob = null
         lastSync?.cancel()
         lastSync = viewModelScope.launch {
             try {
@@ -3197,6 +3224,8 @@ class AppViewModel(
      */
     private fun retireSync() {
         syncGeneration++
+        autoSyncTickJob?.cancel()
+        autoSyncTickJob = null
         lastSync?.cancel()
         lastSync = null
         closeSync()
