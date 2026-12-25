@@ -85,7 +85,8 @@ and `migrate` runs the missing ones in a single transaction.
 | 78 | `advanzia_hold_matches`: syncs completed metadata transfers by remapped booking IDs and preserves explicitly edited fields (#3355) |
 | 79 | distinguish the initial Advanzia category revision from later sync copies, and identify inherited notes for collision rollback (#3355) |
 | 80 | track inherited Advanzia categories and explicit clears on holds independently of rule results (#3355) |
-| 81+ | future changes; the tables of securities depots are described in `docs/DEPOT_DATENMODELL.md` |
+| 81 | explicit unknown balance on newly created accounts: `accounts.balance_unknown` (0 = a balance is known or preserved from before, 1 = no balance was ever reported) |
+| 82+ | future changes; the tables of securities depots are described in `docs/DEPOT_DATENMODELL.md` |
 
 **Changing the schema**
 
