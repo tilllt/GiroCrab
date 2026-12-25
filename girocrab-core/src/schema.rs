@@ -156,6 +156,8 @@
 //! - 78: `advanzia_hold_matches` records transferred metadata by booking pair (#3355).
 //! - 79: distinguish initial and later Advanzia category copies and mark inherited notes (#3355).
 //! - 80: identify inherited Advanzia categories and record explicit clears on holds (#3355).
+//! - 81: explicit unknown balance on newly created accounts: `accounts.balance_unknown`
+//!   (0 = a balance is known or preserved from before, 1 = no balance was ever reported).
 //!
 //! Schema changes are a new step at the end of [`STEPS`]; never edit an
 //! existing step. After a bump, run
@@ -252,6 +254,7 @@ const STEPS: &[Step] = &[
     Step::Sql(crate::connectors::advanzia::matches::SCHEMA), // 78 (#3355)
     Step::Hook(crate::connectors::advanzia::matches::add_transfer_provenance), // 79 (#3355)
     Step::Hook(advanzia_category_provenance),   // 80 (#3355)
+    Step::Hook(account_balance_unknown),        // 81: unknown balance on new accounts
 ];
 
 fn advanzia_category_provenance(conn: &Connection) -> CoreResult<()> {
@@ -1387,6 +1390,15 @@ fn account_card_balance_derived(conn: &Connection) -> CoreResult<()> {
     Ok(())
 }
 
+fn account_balance_unknown(conn: &Connection) -> CoreResult<()> {
+    if !has_column(conn, "main", "accounts", "balance_unknown")? {
+        conn.execute_batch(
+            "ALTER TABLE accounts ADD COLUMN balance_unknown INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    Ok(())
+}
+
 /// Keep each row's pre-upgrade key, including tombstones. An existing login is
 /// the baseline, so a later user edit on either device outranks it.
 fn bank_connection_keys(conn: &Connection) -> CoreResult<()> {
@@ -1754,7 +1766,7 @@ pub(crate) mod tests {
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
         assert_eq!(v, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 80);
+        assert_eq!(SCHEMA_VERSION, 81);
     }
 
     /// A vault written by schema 55 with a pair from the switch to camt whose
